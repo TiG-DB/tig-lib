@@ -54,6 +54,54 @@ static void to_crlf(const char* from, char* to) {
   *to = '\0';
 }
 
+/* 2026-10-20T14:00:00Z */
+#define VERIFY_TIME INT64_C(1792504800)
+
+static tig_status verify_with(const char* signers, const char* principal, const char* name_space, int64_t when,
+                              const char* content) {
+  return tig_key_verify(signers, strlen(signers), principal, name_space, when, content, strlen(content),
+                        vector_signature, strlen(vector_signature));
+}
+
+/* checks ssh-keygen's signature as `ssh-keygen -Y verify` would */
+static void verify_test(void) {
+  char signers[1024];
+  char line[512];
+
+  snprintf(signers, sizeof(signers),
+           "# a comment, a blank line, then a key for someone else\n"
+           "\n"
+           "other@example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOGKSr6aCjDVAs2bKvDFqU2nTEpvMYO6PYAbiq6OEBH5\n"
+           "someone,tig namespaces=\"file,git\",valid-after=\"20260101\",valid-before=\"20270101Z\" %s a comment\r\n",
+           vector_public);
+  CHECK(verify_with(signers, "tig", "git", VERIFY_TIME, vector_content) == TIG_OK);
+  CHECK(verify_with(signers, "someone", "git", VERIFY_TIME, vector_content) == TIG_OK);
+  CHECK(verify_with(signers, 0, "git", VERIFY_TIME, vector_content) == TIG_OK);
+  CHECK(verify_with(signers, "other@example.com", "git", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  CHECK(verify_with(signers, "tig", "file", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  CHECK(verify_with(signers, "tig", "git", VERIFY_TIME, "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n") ==
+        TIG_ERROR_REJECTED);
+  /* outside the dates */
+  CHECK(verify_with(signers, "tig", "git", INT64_C(1767225599), vector_content) == TIG_ERROR_REJECTED);
+  CHECK(verify_with(signers, "tig", "git", INT64_C(1798761601), vector_content) == TIG_ERROR_REJECTED);
+
+  /* options that don't allow it */
+  snprintf(line, sizeof(line), "tig namespaces=\"file\" %s\n", vector_public);
+  CHECK(verify_with(line, "tig", "git", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  snprintf(line, sizeof(line), "tig cert-authority %s\n", vector_public);
+  CHECK(verify_with(line, "tig", "git", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  snprintf(line, sizeof(line), "* %s\n", vector_public);
+  CHECK(verify_with(line, "*", "git", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  snprintf(line, sizeof(line), "tig valid-after=\"2026\" %s\n", vector_public);
+  CHECK(verify_with(line, "tig", "git", VERIFY_TIME, vector_content) == TIG_ERROR_REJECTED);
+  /* no options, and no line break at the end */
+  snprintf(line, sizeof(line), "tig %s", vector_public);
+  CHECK(verify_with(line, "tig", "git", VERIFY_TIME, vector_content) == TIG_OK);
+
+  CHECK(tig_key_verify(line, strlen(line), "tig", "git", VERIFY_TIME, "x", 1, "not a signature", 15) ==
+        TIG_ERROR_INVALID_ARGUMENT);
+}
+
 int main(void) {
   tig_key* key;
   tig_key* generated;
@@ -132,6 +180,8 @@ int main(void) {
   CHECK(tig_repository_set_device(repository, tig_key_device(generated)) == TIG_OK);
   tig_repository_close(repository);
   tig_key_free(generated);
+
+  verify_test();
 
   tig_shutdown();
   return 0;

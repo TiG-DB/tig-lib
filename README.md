@@ -63,6 +63,14 @@ cmake --build build
 
 When `TIG_STANDALONE` is enabled, installed CMake consumers get only `tig::tig`;
 the installed package does not require or export a separate libgit2 target.
+A libgit2 built from source passes on the system libraries it needs, such as
+WinHTTP, so consumers link them too.
+
+`tig_push` and `tig_fetch` over HTTPS need libgit2 built with HTTPS
+(`USE_HTTPS`, e.g. `WinHTTP` on Windows or `OpenSSL` elsewhere). Remotes on disk
+work without it. `tig-sync-test` needs `git` on `PATH`; set `TIG_TEST_HTTPS_URL`
+to a public repository, e.g. one on GitHub, to also check HTTPS, sign-in failures
+and an unreachable host.
 
 ## Use
 
@@ -210,7 +218,10 @@ A key is Ed25519, and its text is an unencrypted OpenSSH private key file, so
 `ssh-keygen` makes without a passphrase. Encrypting that text at rest is the
 caller's job. `tig_key_sign` signs in any namespace, e.g. `tig-notary` for a
 notary request. Free the key with `tig_key_free` after closing the repositories
-that use it. The library doesn't verify signatures yet.
+that use it. `tig_key_verify` checks an SSH signature against an allowed
+signers file, as `ssh-keygen -Y verify` does, except that it reads
+`valid-after` and `valid-before` as UTC and skips `cert-authority` lines and
+wildcard principals.
 
 A caller can instead sign elsewhere, e.g. with a hardware key or a program: pass
 a `tig_device` with the key's `.tig/allowed_signers` line and a callback that
@@ -242,7 +253,67 @@ caller that has checked who can write to its repositories, such as a service
 whose data an administrator also reads, can set `allow_other_owners` in
 `tig_options`.
 
+A device's history needn't say who owns it, so a client recording on someone's
+behalf can set the name and email its commits carry, instead of Git's
+configuration:
+
+```c
+tig_repository_set_author(repository, "PC-db", "pcdb@localhost");
+```
+
+### Notary signatures
+
+A notary returns a signature tag (`COMMITS.md`, "Signing Convention v1"). The
+library checks it and stores it; making the HTTPS request is the caller's job.
+
+```c
+int64_t signed_at;
+char name[TIG_SIGNATURE_TAG_NAME_MAX];
+
+/* tag: the response body; issuer_keys: https://<issuer>/.well-known/tig-public-key */
+tig_signature_tag_check(tag, tag_length, commit_hex, "example.com", tig_key_fingerprint(key),
+                        issuer_keys, issuer_keys_length, &signed_at);
+tig_signature_tag_store(repository, tag, tag_length, name, sizeof(name));
+```
+
+`tig_signature_tag_check` makes each check in "Response" and returns
+`TIG_ERROR_REJECTED` with the one that failed. `tig_signature_tag_store` stores
+the tag exactly as given, and returns `TIG_ERROR_EXISTS` rather than replace a
+tag of the same name: ask the notary again a second later.
+
 The TiG clock does not yet correct for the offset measured against TiG Notary.
+
+### Remotes
+
+`tig_push` and `tig_fetch` sync with a Git remote, fast-forward only:
+
+```c
+tig_remote_options remote = {0};
+
+remote.url = "https://example.com/me/pc.git";
+remote.credentials = read_token;      /* fills a username and a password or token */
+remote.credentials_context = store;
+remote.user_agent = "my-client/1.0";
+
+switch (tig_push(repository, &remote)) {
+  case TIG_OK:             break;  /* pushed, or nothing to push */
+  case TIG_ERROR_REJECTED: break;  /* the remote has moved on: nothing was pushed */
+  case TIG_ERROR_AUTH:     break;  /* the credentials were refused, or there were none */
+  case TIG_ERROR_NETWORK:  break;  /* try again later */
+  default:                 break;
+}
+```
+
+`tig_push` pushes the current branch, then every signature tag the remote
+lacks. It never forces: it pushes nothing and returns `TIG_ERROR_REJECTED` if
+the remote's branch isn't an ancestor of the local one, or if the remote has a
+different signature tag of the same name, and the remote refusing a ref later
+is rejected the same way. The credential callback is called at most once per
+call, so refused credentials fail fast rather than retrying.
+
+`tig_fetch` copies the remote's branch and signature tags to
+`refs/tig/remote/...` without touching local branches or tags, so a caller can
+see what the remote has, e.g. before adopting it.
 
 ## Licence
 
