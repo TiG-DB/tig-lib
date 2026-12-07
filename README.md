@@ -1,7 +1,6 @@
 # tig-lib
 
-Portable C library scaffold built on [libgit2](https://libgit2.org/), without
-exposing libgit2 to libtig users.
+Portable C library scaffold built on [libgit2](https://libgit2.org/).
 
 ## Requirements
 
