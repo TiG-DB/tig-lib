@@ -5,9 +5,27 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* where tig_fetch keeps the remote's branch and signature tags */
-#define TIG_REMOTE_HEADS "refs/tig/remote/heads/"
-#define TIG_REMOTE_TAGS "refs/tig/remote/tags/"
+/* where tig_fetch keeps each remote's branch and signature tags: refs/tig/remote/<name>/heads/... and .../tags/... */
+#define TIG_REMOTE_REFS "refs/tig/remote/"
+#define TIG_REMOTE_NAME_MAX 64
+
+/* 1 to TIG_REMOTE_NAME_MAX letters, digits and '-', so it is one safe ref component */
+static int tig_is_remote_name(const char *name) {
+  size_t length = name != 0 ? strlen(name) : 0;
+  size_t i;
+
+  if (length == 0 || length > TIG_REMOTE_NAME_MAX) {
+    return 0;
+  }
+  for (i = 0; i < length; ++i) {
+    char c = name[i];
+
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) {
+      return 0;
+    }
+  }
+  return 1;
+}
 
 #define TIG_CREDENTIAL_MAX 1024
 
@@ -318,13 +336,17 @@ tig_status tig_fetch(tig_repository *repository, const tig_remote_options *optio
   size_t count = 0;
   char branch[512];
   char spec_branch[1200];
-  char spec_tags[] = "+" TIG_SIGNATURE_REF_PREFIX "*:" TIG_REMOTE_TAGS TIG_SIGNATURE_TAG_PREFIX "*";
+  char spec_tags[256];
   char *items[2];
   git_strarray refspecs;
   git_oid tip;
   tig_status result;
   int error;
 
+  if (options != 0 && !tig_is_remote_name(options->name)) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_fetch",
+                     "the remote needs a name of 1 to 64 letters, digits and '-'");
+  }
   result = tig_remote_begin(repository, options, "tig_fetch", &call, &callbacks, &remote);
   if (result != TIG_OK) {
     git_remote_free(remote);
@@ -356,10 +378,12 @@ tig_status tig_fetch(tig_repository *repository, const tig_remote_options *optio
     refspecs.strings = items;
     refspecs.count = 0;
     if (tig_find_head(heads, count, branch) != 0) {
-      snprintf(spec_branch, sizeof(spec_branch), "+%s:" TIG_REMOTE_HEADS "%s", branch,
+      snprintf(spec_branch, sizeof(spec_branch), "+%s:" TIG_REMOTE_REFS "%s/heads/%s", branch, options->name,
                branch + strlen("refs/heads/"));
       items[refspecs.count++] = spec_branch;
     }
+    snprintf(spec_tags, sizeof(spec_tags), "+" TIG_SIGNATURE_REF_PREFIX "*:" TIG_REMOTE_REFS "%s/tags/"
+             TIG_SIGNATURE_TAG_PREFIX "*", options->name);
     items[refspecs.count++] = spec_tags;
 
     if (git_fetch_options_init(&fetch_options, GIT_FETCH_OPTIONS_VERSION) != 0) {

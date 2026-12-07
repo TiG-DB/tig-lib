@@ -230,14 +230,36 @@ int main(void) {
   CHECK(run(GIT "-C " OTHER " push -q origin HEAD") == 0);
   remote.url = REMOTE;
   CHECK(tig_push(repository, &remote) == TIG_ERROR_REJECTED);
+  /* fetching needs a name that makes one ref component */
+  CHECK(tig_fetch(repository, &remote) == TIG_ERROR_INVALID_ARGUMENT);
+  remote.name = "a/b";
+  CHECK(tig_fetch(repository, &remote) == TIG_ERROR_INVALID_ARGUMENT);
+  remote.name = "..";
+  CHECK(tig_fetch(repository, &remote) == TIG_ERROR_INVALID_ARGUMENT);
+  remote.name = "origin";
   CHECK(tig_fetch(repository, &remote) == TIG_OK);
-  snprintf(command, sizeof(command), "git -C " LOCAL " rev-parse refs/tig/remote/heads/%s",
+  snprintf(command, sizeof(command), "git -C " LOCAL " rev-parse refs/tig/remote/origin/heads/%s",
            branch + strlen("refs/heads/"));
   CHECK(strcmp(output(command, line, sizeof(line)), output("git -C " OTHER " rev-parse HEAD", head, sizeof(head))) == 0);
-  CHECK(output("git -C " LOCAL " rev-parse refs/tig/remote/tags/" TAG_NAME, line, sizeof(line))[0] != '\0');
+  CHECK(output("git -C " LOCAL " rev-parse refs/tig/remote/origin/tags/" TAG_NAME, line, sizeof(line))[0] != '\0');
   CHECK(tig_push(repository, &remote) == TIG_ERROR_REJECTED);
   /* and our own branch is left alone */
   CHECK(strcmp(output("git -C " LOCAL " rev-parse HEAD", line, sizeof(line)), head) != 0);
+
+  /* a second remote keeps its own copy: its branch hasn't moved, and its tag is the other one */
+  remote.url = CLASHING;
+  remote.name = "backup";
+  CHECK(tig_fetch(repository, &remote) == TIG_OK);
+  snprintf(command, sizeof(command), "git -C " LOCAL " rev-parse refs/tig/remote/backup/heads/%s",
+           branch + strlen("refs/heads/"));
+  CHECK(strcmp(output(command, line, sizeof(line)), output("git -C " LOCAL " rev-parse HEAD", head, sizeof(head))) == 0);
+  snprintf(command, sizeof(command), "git -C " LOCAL " rev-parse refs/tig/remote/origin/heads/%s",
+           branch + strlen("refs/heads/"));
+  CHECK(strcmp(output(command, line, sizeof(line)), output("git -C " OTHER " rev-parse HEAD", head, sizeof(head))) == 0);
+  CHECK(strcmp(output("git -C " LOCAL " rev-parse refs/tig/remote/backup/tags/" TAG_NAME, line, sizeof(line)),
+               output("git -C " LOCAL " rev-parse refs/tags/" TAG_NAME, head, sizeof(head))) != 0);
+  CHECK(strcmp(output("git -C " LOCAL " rev-parse refs/tig/remote/origin/tags/" TAG_NAME, line, sizeof(line)),
+               head) == 0);
 
   /* a remote that isn't there */
   remote.url = WORK "/missing.git";
@@ -249,6 +271,7 @@ int main(void) {
      in, and that refuses pushes without credentials, e.g. one on GitHub. */
   remote.url = getenv("TIG_TEST_HTTPS_URL");
   if (remote.url != 0 && remote.url[0] != '\0') {
+    remote.name = "https";
     CHECK(tig_fetch(repository, &remote) == TIG_OK);
     CHECK(tig_push(repository, &remote) == TIG_ERROR_AUTH);
     remote.credentials = no_credentials;

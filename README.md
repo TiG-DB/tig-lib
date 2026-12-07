@@ -312,8 +312,10 @@ is rejected the same way. The credential callback is called at most once per
 call, so refused credentials fail fast rather than retrying.
 
 `tig_fetch` copies the remote's branch and signature tags to
-`refs/tig/remote/...` without touching local branches or tags, so a caller can
-see what the remote has, e.g. before adopting it.
+`refs/tig/remote/<name>/...` without touching local branches or tags, so a
+caller can see what the remote has, e.g. before adopting it. It needs
+`remote.name` (letters, digits and `-`), which keeps each remote's copy
+apart; `tig_push` ignores the name, and checks each remote afresh.
 
 ## Licence
 

@@ -129,6 +129,9 @@ typedef tig_status (*tig_credential_callback)(void* context, const char* url, ch
 typedef struct tig_remote_options {
   /* https://..., or a path or file:// URL to a repository on disk */
   const char* url;
+  /* What this repository calls the remote, e.g. "origin" or "host": 1 to 64 letters, digits and '-'. tig_fetch needs
+     it, to keep each remote's copy apart; tig_push ignores it. */
+  const char* name;
   /* optional, for a remote that asks for them */
   tig_credential_callback credentials;
   void* credentials_context;
@@ -145,8 +148,9 @@ typedef struct tig_remote_options {
 TIG_API tig_status  tig_push(tig_repository* repository, const tig_remote_options* options);
 
 /* Fetches the remote's copy of the current branch and its signature tags, without changing this repository's own
-   branches or tags. They are kept as refs/tig/remote/heads/<branch> and refs/tig/remote/tags/tig/sig/..., replaced at
-   each fetch. A remote without the branch fetches only the tags. */
+   branches or tags. They are kept as refs/tig/remote/<name>/heads/<branch> and
+   refs/tig/remote/<name>/tags/tig/sig/..., replaced at each fetch, so remotes with different names never mix. A
+   remote without the branch fetches only the tags. TIG_ERROR_INVALID_ARGUMENT without a valid name. */
 TIG_API tig_status  tig_fetch(tig_repository* repository, const tig_remote_options* options);
 
 /* --- device keys (COMMITS.md, "Device keys") ---
