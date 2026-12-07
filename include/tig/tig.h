@@ -24,7 +24,13 @@ typedef enum tig_status {
   TIG_ERROR_GIT = -2,
   TIG_ERROR_BUFFER_TOO_SMALL = -3,
   TIG_ERROR_NOT_FOUND = -4,
-  TIG_ERROR_REJECTED = -5
+  TIG_ERROR_REJECTED = -5,
+  /* a remote refused the credentials, or none were given when it asked */
+  TIG_ERROR_AUTH = -6,
+  /* a remote couldn't be reached: the network, the server, TLS or a proxy */
+  TIG_ERROR_NETWORK = -7,
+  /* something of that name is already there, and is never replaced */
+  TIG_ERROR_EXISTS = -8
 } tig_status;
 
 /* milliseconds since the UNIX epoch */
@@ -104,6 +110,49 @@ TIG_API tig_status  tig_repository_set_device(tig_repository* repository, const 
    none. Rejected in a repository with .tig/allowed_signers until a device is set. */
 TIG_API tig_status  tig_repository_commit(tig_repository* repository, const char* message);
 
+/* The name and email that later commits from this repository object carry, as author and committer. Without it, Git's
+   configuration decides (user.name and user.email), falling back to "TiG <tig@localhost>". A device's history needn't
+   say who owns it, so a client that records on someone's behalf should set this. Neither may contain '<', '>' or a
+   line break. */
+TIG_API tig_status  tig_repository_set_author(tig_repository* repository, const char* name, const char* email);
+
+/* --- remotes ---
+
+   Sync with a Git remote, fast-forward only, as a TiG host requires (ROADMAP.md, "TiG host"). Nothing here merges,
+   forces or rewrites history: a remote that has moved on is the caller's to deal with. */
+
+/* Fills username and password (e.g. an access token) for url. Returns TIG_OK, or TIG_ERROR_NOT_FOUND if there are
+   none. Called at most once for each tig_fetch or tig_push; the library wipes its copies after use. */
+typedef tig_status (*tig_credential_callback)(void* context, const char* url, char* username, size_t username_size,
+                                              char* password, size_t password_size);
+
+typedef struct tig_remote_options {
+  /* https://..., or a path or file:// URL to a repository on disk */
+  const char* url;
+  /* What this repository calls the remote, e.g. "origin" or "host": 1 to 64 letters, digits and '-'. tig_fetch needs
+     it, to keep each remote's copy apart; tig_push ignores it. */
+  const char* name;
+  /* optional, for a remote that asks for them */
+  tig_credential_callback credentials;
+  void* credentials_context;
+  /* optional, e.g. "pcdb-service/0.4.0" */
+  const char* user_agent;
+} tig_remote_options;
+
+/* Pushes the current branch to the branch of the same name on the remote, then every signature tag
+   (refs/tags/tig/sig/...) that the remote lacks. Succeeds without pushing when the remote is up to date, and when the
+   repository has no commits.
+   TIG_ERROR_REJECTED, pushing nothing, if the remote's branch has commits this repository doesn't, or isn't an
+   ancestor of this one, or if the remote has a signature tag of the same name as one here that isn't the same tag.
+   TIG_ERROR_AUTH and TIG_ERROR_NETWORK as described above. */
+TIG_API tig_status  tig_push(tig_repository* repository, const tig_remote_options* options);
+
+/* Fetches the remote's copy of the current branch and its signature tags, without changing this repository's own
+   branches or tags. They are kept as refs/tig/remote/<name>/heads/<branch> and
+   refs/tig/remote/<name>/tags/tig/sig/..., replaced at each fetch, so remotes with different names never mix. A
+   remote without the branch fetches only the tags. TIG_ERROR_INVALID_ARGUMENT without a valid name. */
+TIG_API tig_status  tig_fetch(tig_repository* repository, const tig_remote_options* options);
+
 /* --- device keys (COMMITS.md, "Device keys") ---
 
    An Ed25519 key that the library holds and signs with, in place of a sign callback of the caller's own. It is kept
@@ -135,6 +184,38 @@ TIG_API tig_status  tig_key_sign(const tig_key* key, const char* name_space, con
                                  size_t content_length, char* signature, size_t signature_size);
 /* wipes the key from memory */
 TIG_API void        tig_key_free(tig_key* key);
+
+/* Checks an armored SSH signature over content, as `ssh-keygen -Y verify` does: it must be an Ed25519 signature in
+   name_space, by a key that allowed_signers (in the allowed signers format) lists for principal, and that line's
+   namespaces, valid-after and valid-before options must allow it at unix_seconds. principal NULL accepts any
+   principal. valid-after and valid-before are read as UTC, where ssh-keygen uses local time unless they end in Z.
+   Lines with cert-authority, and principals with wildcards, are skipped.
+   TIG_OK if it verifies, TIG_ERROR_REJECTED if not, TIG_ERROR_INVALID_ARGUMENT if the signature can't be read. */
+TIG_API tig_status  tig_key_verify(const char* allowed_signers, size_t allowed_signers_length, const char* principal,
+                                   const char* name_space, int64_t unix_seconds, const void* content,
+                                   size_t content_length, const char* signature, size_t signature_length);
+
+/* --- notary signatures (COMMITS.md, "Signing Convention v1") --- */
+
+/* room for a tag name such as tig/sig/20261020T140000Z */
+#define TIG_SIGNATURE_TAG_NAME_MAX 32
+
+/* Checks a tag object a notary returned, as COMMITS.md, "Response", says: a tag of commit object (full hexadecimal),
+   named tig/sig/ and its tagger time, with TiG-Signature 1, this Issuer and this Device (the requesting key's
+   fingerprint), signed by a key that issuer_keys (the issuer's tig-public-key file) lists for the issuer, at the tagger
+   time. Returns the tagger time in *unix_seconds if it isn't NULL.
+   TIG_OK, or TIG_ERROR_REJECTED saying which check failed. */
+TIG_API tig_status  tig_signature_tag_check(const char* tag, size_t tag_length, const char* object,
+                                            const char* issuer, const char* device, const char* issuer_keys,
+                                            size_t issuer_keys_length, int64_t* unix_seconds);
+
+/* Stores a signature tag object exactly as given, as refs/tags/<its name>, after checking that it is one: a tag of a
+   commit in this repository, named tig/sig/... Check it with tig_signature_tag_check first. name, if not NULL,
+   receives its name and needs room for TIG_SIGNATURE_TAG_NAME_MAX bytes.
+   TIG_ERROR_EXISTS if a tag of that name is already there, which is never replaced: ask the notary again a second
+   later. */
+TIG_API tig_status  tig_signature_tag_store(tig_repository* repository, const char* tag, size_t tag_length,
+                                            char* name, size_t name_size);
 
 /* never goes backwards for a given repository */
 TIG_API tig_status  tig_clock_now(tig_repository* repository, int64_t* unix_ms);

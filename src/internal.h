@@ -16,7 +16,14 @@ struct tig_repository {
   char *allowed_signer;
   tig_sign_callback sign;
   void *sign_context;
+  /* set by tig_repository_set_author; Git's configuration decides without them */
+  char *author_name;
+  char *author_email;
 };
+
+/* the prefix of signature tags' names, and of their refs */
+#define TIG_SIGNATURE_TAG_PREFIX "tig/sig/"
+#define TIG_SIGNATURE_REF_PREFIX "refs/tags/tig/sig/"
 
 tig_status tig__fail(tig_status status, const char *context, const char *detail);
 tig_status tig__fail_git(const char *context);

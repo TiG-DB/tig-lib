@@ -526,7 +526,9 @@ static tig_status tig_commit_index(tig_repository *repository, git_index *index,
   if (error == 0) {
     error = git_tree_lookup(&tree, repository->git, &tree_id);
   }
-  if (error == 0 && git_signature_default(&signature, repository->git) != 0) {
+  if (error == 0 && repository->author_name != 0) {
+    error = git_signature_now(&signature, repository->author_name, repository->author_email);
+  } else if (error == 0 && git_signature_default(&signature, repository->git) != 0) {
     error = git_signature_now(&signature, "TiG", "tig@localhost");
   }
   if (error != 0) {
@@ -828,5 +830,33 @@ void tig_repository_close(tig_repository *repository) {
 
   git_repository_free(repository->git);
   tig_clear_device(repository);
+  free(repository->author_name);
+  free(repository->author_email);
   free(repository);
+}
+
+static int tig_is_identity_part(const char *value) {
+  return value != 0 && value[0] != '\0' && strpbrk(value, "<>\r\n") == 0;
+}
+
+tig_status tig_repository_set_author(tig_repository *repository, const char *name, const char *email) {
+  char *name_copy;
+  char *email_copy;
+
+  if (repository == 0 || !tig_is_identity_part(name) || !tig_is_identity_part(email)) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_repository_set_author",
+                     "a name and email are required, with no '<', '>' or line break");
+  }
+  name_copy = tig_strdup(name);
+  email_copy = tig_strdup(email);
+  if (name_copy == 0 || email_copy == 0) {
+    free(name_copy);
+    free(email_copy);
+    return tig__fail(TIG_ERROR_GIT, "tig_repository_set_author", "out of memory");
+  }
+  free(repository->author_name);
+  free(repository->author_email);
+  repository->author_name = name_copy;
+  repository->author_email = email_copy;
+  return TIG_OK;
 }

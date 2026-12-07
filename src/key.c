@@ -499,3 +499,328 @@ void tig_key_free(tig_key *key) {
     free(key);
   }
 }
+
+/* --- verifying (PROTOCOL.sshsig, and ssh-keygen's ALLOWED SIGNERS) --- */
+
+/* room for a decoded SSH signature: an Ed25519 one is about 220 bytes */
+#define TIG_SIGNATURE_BLOB_MAX 2048
+
+/* the next run of characters that isn't white space outside double quotes; 0 at the end */
+static int tig_next_field(const char **cursor, const char *end, const char **field, size_t *length) {
+  const char *at = *cursor;
+  int quoted = 0;
+
+  while (at < end && (*at == ' ' || *at == '\t')) {
+    ++at;
+  }
+  *field = at;
+  while (at < end && (quoted || (*at != ' ' && *at != '\t'))) {
+    if (*at == '"') {
+      quoted = !quoted;
+    }
+    ++at;
+  }
+  *length = (size_t)(at - *field);
+  *cursor = at;
+  return *length > 0;
+}
+
+/* whether a comma-separated list (which may be in double quotes) has item, exactly; wildcards never match */
+static int tig_list_has(const char *list, size_t length, const char *item) {
+  size_t item_length = strlen(item);
+  size_t start = 0;
+
+  if (length >= 2 && list[0] == '"' && list[length - 1] == '"') {
+    ++list;
+    length -= 2;
+  }
+  while (start <= length) {
+    size_t end = start;
+
+    while (end < length && list[end] != ',') {
+      ++end;
+    }
+    if (end - start == item_length && memcmp(list + start, item, item_length) == 0 &&
+        memchr(item, '*', item_length) == 0 && memchr(item, '?', item_length) == 0) {
+      return 1;
+    }
+    start = end + 1;
+  }
+  return 0;
+}
+
+/* YYYYMMDD[HHMM[SS]][Z], optionally in double quotes, as seconds since the epoch in UTC; -1 if it isn't one */
+static int tig_parse_signer_time(const char *text, size_t length, int64_t *out) {
+  int digits[14];
+  size_t count = 0;
+  size_t i;
+  int64_t days;
+
+  if (length >= 2 && text[0] == '"' && text[length - 1] == '"') {
+    ++text;
+    length -= 2;
+  }
+  if (length > 0 && (text[length - 1] == 'Z' || text[length - 1] == 'z')) {
+    --length;
+  }
+  if (length != 8 && length != 12 && length != 14) {
+    return -1;
+  }
+  for (i = 0; i < length; ++i) {
+    if (text[i] < '0' || text[i] > '9') {
+      return -1;
+    }
+    digits[count++] = text[i] - '0';
+  }
+  for (; count < 14; ++count) {
+    digits[count] = 0;
+  }
+  days = tig__days_from_civil(digits[0] * 1000 + digits[1] * 100 + digits[2] * 10 + digits[3],
+                              digits[4] * 10 + digits[5], digits[6] * 10 + digits[7]);
+  *out = days * 86400 + (int64_t)(digits[8] * 10 + digits[9]) * 3600 + (int64_t)(digits[10] * 10 + digits[11]) * 60 +
+         digits[12] * 10 + digits[13];
+  return 0;
+}
+
+static int tig_option_is(const char *option, size_t length, const char *name, const char **value,
+                         size_t *value_length) {
+  size_t name_length = strlen(name);
+
+  if (length < name_length || memcmp(option, name, name_length) != 0) {
+    return 0;
+  }
+  if (length == name_length) {
+    *value = option + length;
+    *value_length = 0;
+    return 1;
+  }
+  if (option[name_length] != '=') {
+    return 0;
+  }
+  *value = option + name_length + 1;
+  *value_length = length - name_length - 1;
+  return 1;
+}
+
+/* whether a line's options allow a signature in name_space at unix_seconds */
+static int tig_options_allow(const char *options, size_t length, const char *name_space, int64_t unix_seconds) {
+  size_t start = 0;
+
+  while (start < length) {
+    size_t end = start;
+    int quoted = 0;
+    const char *value;
+    size_t value_length;
+    int64_t limit;
+
+    while (end < length && (quoted || options[end] != ',')) {
+      if (options[end] == '"') {
+        quoted = !quoted;
+      }
+      ++end;
+    }
+    if (tig_option_is(options + start, end - start, "cert-authority", &value, &value_length)) {
+      return 0;
+    }
+    if (tig_option_is(options + start, end - start, "namespaces", &value, &value_length) &&
+        !tig_list_has(value, value_length, name_space)) {
+      return 0;
+    }
+    if (tig_option_is(options + start, end - start, "valid-after", &value, &value_length) &&
+        (tig_parse_signer_time(value, value_length, &limit) != 0 || unix_seconds < limit)) {
+      return 0;
+    }
+    if (tig_option_is(options + start, end - start, "valid-before", &value, &value_length) &&
+        (tig_parse_signer_time(value, value_length, &limit) != 0 || unix_seconds > limit)) {
+      return 0;
+    }
+    start = end + 1;
+  }
+  return 1;
+}
+
+static int tig_is_key_type(const char *field, size_t length) {
+  return (length > 4 && memcmp(field, "ssh-", 4) == 0) || (length > 6 && memcmp(field, "ecdsa-", 6) == 0) ||
+         (length > 3 && memcmp(field, "sk-", 3) == 0);
+}
+
+/* whether a line of allowed signers lets public_blob sign for principal in name_space at unix_seconds */
+static int tig_signer_allows(const char *line, const char *end, const unsigned char *public_blob,
+                             const char *principal, const char *name_space, int64_t unix_seconds) {
+  const char *principals;
+  const char *field;
+  const char *options = 0;
+  size_t principals_length;
+  size_t field_length;
+  size_t options_length = 0;
+  unsigned char blob[TIG_PUBLIC_BLOB_SIZE + 1];
+  size_t blob_length;
+
+  if (!tig_next_field(&line, end, &principals, &principals_length) || principals[0] == '#' ||
+      !tig_next_field(&line, end, &field, &field_length)) {
+    return 0;
+  }
+  if (!tig_is_key_type(field, field_length)) {
+    options = field;
+    options_length = field_length;
+    if (!tig_next_field(&line, end, &field, &field_length)) {
+      return 0;
+    }
+  }
+  if (field_length != strlen(TIG_KEY_TYPE) || memcmp(field, TIG_KEY_TYPE, field_length) != 0 ||
+      !tig_next_field(&line, end, &field, &field_length) ||
+      tig_decode_base64(field, field_length, blob, sizeof(blob), &blob_length) != 0 ||
+      blob_length != TIG_PUBLIC_BLOB_SIZE || memcmp(blob, public_blob, TIG_PUBLIC_BLOB_SIZE) != 0) {
+    return 0;
+  }
+  if (principal != 0 && !tig_list_has(principals, principals_length, principal)) {
+    return 0;
+  }
+  return options == 0 || tig_options_allow(options, options_length, name_space, unix_seconds);
+}
+
+tig_status tig_key_verify(const char *allowed_signers, size_t allowed_signers_length, const char *principal,
+                          const char *name_space, int64_t unix_seconds, const void *content, size_t content_length,
+                          const char *signature, size_t signature_length) {
+  unsigned char *blob;
+  unsigned char signed_data[256];
+  unsigned char digest[64];
+  size_t digest_length;
+  size_t blob_length = 0;
+  const char *begin;
+  const char *end = 0;
+  const unsigned char *public_blob;
+  const unsigned char *signed_namespace;
+  const unsigned char *hash;
+  const unsigned char *wrapped;
+  const unsigned char *raw = 0;
+  const unsigned char *public_key = 0;
+  size_t public_blob_length;
+  size_t signed_namespace_length;
+  size_t hash_length;
+  size_t wrapped_length;
+  size_t raw_length = 0;
+  size_t public_key_length = 0;
+  tig_reader reader = {0};
+  tig_reader inner = {0};
+  tig_writer to_sign = {0};
+  const char *line;
+  const char *signers_end;
+  tig_status result;
+
+  if (allowed_signers == 0 || name_space == 0 || name_space[0] == '\0' || strlen(name_space) > 64 ||
+      (content == 0 && content_length != 0) || signature == 0) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify",
+                     "allowed signers, a namespace of 1 to 64 characters, content and a signature are required");
+  }
+
+  begin = tig_find(signature, signature_length, TIG_SIGNATURE_BEGIN);
+  if (begin != 0) {
+    begin += strlen(TIG_SIGNATURE_BEGIN);
+    end = tig_find(begin, signature_length - (size_t)(begin - signature), TIG_SIGNATURE_END);
+  }
+  if (end == 0) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify", "not an SSH signature");
+  }
+  blob = (unsigned char *)malloc(TIG_SIGNATURE_BLOB_MAX);
+  if (blob == 0) {
+    return tig__fail(TIG_ERROR_GIT, "tig_key_verify", "out of memory");
+  }
+  if (tig_decode_base64(begin, (size_t)(end - begin), blob, TIG_SIGNATURE_BLOB_MAX, &blob_length) != 0 ||
+      blob_length < 6 || memcmp(blob, "SSHSIG", 6) != 0) {
+    free(blob);
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify", "not an SSH signature");
+  }
+
+  reader.data = blob;
+  reader.length = blob_length;
+  reader.at = 6;
+  result = TIG_OK;
+  if (tig_get_u32(&reader) != 1) {
+    result = tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify", "unsupported SSH signature version");
+  }
+  public_blob = tig_get_string(&reader, &public_blob_length);
+  signed_namespace = tig_get_string(&reader, &signed_namespace_length);
+  tig_get_string(&reader, &hash_length); /* reserved */
+  hash = tig_get_string(&reader, &hash_length);
+  wrapped = tig_get_string(&reader, &wrapped_length);
+  if (result == TIG_OK && (reader.failed || reader.at != reader.length)) {
+    result = tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify", "damaged SSH signature");
+  }
+
+  if (result == TIG_OK) {
+    inner.data = public_blob;
+    inner.length = public_blob_length;
+    if (public_blob_length != TIG_PUBLIC_BLOB_SIZE || !tig_string_is(&inner, TIG_KEY_TYPE)) {
+      result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify", "not an Ed25519 signature");
+    } else {
+      public_key = tig_get_string(&inner, &public_key_length);
+    }
+  }
+  if (result == TIG_OK) {
+    inner.data = wrapped;
+    inner.length = wrapped_length;
+    inner.at = 0;
+    inner.failed = 0;
+    if (!tig_string_is(&inner, TIG_KEY_TYPE)) {
+      result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify", "not an Ed25519 signature");
+    } else {
+      raw = tig_get_string(&inner, &raw_length);
+    }
+  }
+  if (result == TIG_OK && (public_key_length != 32 || raw_length != 64 || inner.at != inner.length)) {
+    result = tig__fail(TIG_ERROR_INVALID_ARGUMENT, "tig_key_verify", "damaged SSH signature");
+  }
+  if (result == TIG_OK && (signed_namespace_length != strlen(name_space) ||
+                           memcmp(signed_namespace, name_space, signed_namespace_length) != 0)) {
+    result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify", "the signature is for another namespace");
+  }
+
+  if (result == TIG_OK) {
+    if (hash_length == 6 && memcmp(hash, "sha512", 6) == 0) {
+      crypto_sha512(digest, (const uint8_t *)content, content_length);
+      digest_length = 64;
+    } else if (hash_length == 6 && memcmp(hash, "sha256", 6) == 0) {
+      tig__sha256(content, content_length, digest);
+      digest_length = 32;
+    } else {
+      result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify", "unsupported hash in the signature");
+    }
+  }
+  if (result == TIG_OK) {
+    to_sign.data = signed_data;
+    to_sign.size = sizeof(signed_data);
+    tig_put(&to_sign, "SSHSIG", 6);
+    tig_put_text(&to_sign, name_space);
+    tig_put_text(&to_sign, "");
+    tig_put_string(&to_sign, hash, hash_length);
+    tig_put_string(&to_sign, digest, digest_length);
+    if (to_sign.overflowed || crypto_ed25519_check(raw, public_key, signed_data, to_sign.length) != 0) {
+      result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify", "the signature doesn't match the content");
+    }
+  }
+
+  if (result == TIG_OK) {
+    int allowed = 0;
+
+    line = allowed_signers;
+    signers_end = allowed_signers + allowed_signers_length;
+    while (line < signers_end && !allowed) {
+      const char *line_end = line;
+
+      while (line_end < signers_end && *line_end != '\n') {
+        ++line_end;
+      }
+      allowed = tig_signer_allows(line, line_end > line && line_end[-1] == '\r' ? line_end - 1 : line_end,
+                                  public_blob, principal, name_space, unix_seconds);
+      line = line_end + 1;
+    }
+    if (!allowed) {
+      result = tig__fail(TIG_ERROR_REJECTED, "tig_key_verify",
+                         "the signing key isn't allowed for that principal, namespace and time");
+    }
+  }
+
+  free(blob);
+  return result;
+}

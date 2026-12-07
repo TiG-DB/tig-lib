@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 
 project(
   tig
-  VERSION 0.5.0
+  VERSION 0.6.0
   DESCRIPTION "Portable C library built on libgit2"
   LANGUAGES C
 )
@@ -137,6 +137,8 @@ add_library(
   src/events.c
   src/evidence.c
   src/key.c
+  src/remote.c
+  src/signature.c
   src/sha256.c
   ${_tig_libyaml_sources}
   ${_tig_monocypher_sources}
@@ -165,7 +167,9 @@ target_compile_definitions(
 )
 
 if(TIG_STANDALONE)
-  set_property(TARGET tig PROPERTY INTERFACE_LINK_LIBRARIES "")
+  # libgit2 is merged into libtig, but the system libraries it calls (e.g. WinHTTP) still have to be linked.
+  # LIBGIT2_SYSTEM_LIBS is set by a libgit2 built from source; a prebuilt one leaves them to the consumer.
+  set_property(TARGET tig PROPERTY INTERFACE_LINK_LIBRARIES "${LIBGIT2_SYSTEM_LIBS}")
 endif()
 
 if(TIG_STANDALONE AND NOT BUILD_SHARED_LIBS)
@@ -297,5 +301,17 @@ if(TIG_BUILD_TESTS)
     add_test(NAME tig-signing-test COMMAND tig-signing-test)
   else()
     message(STATUS "Skipping tig-signing-test: needs ssh-keygen and git")
+  endif()
+
+  # pushes and fetches against bare repositories, and checks them with git
+  if(TIG_GIT)
+    add_executable(tig-sync-test tests/sync_test.c)
+    target_link_libraries(tig-sync-test PRIVATE tig::tig)
+    add_test(NAME tig-sync-test-clean COMMAND ${CMAKE_COMMAND} -E remove_directory tig-sync-work)
+    add_test(NAME tig-sync-test COMMAND tig-sync-test)
+    set_tests_properties(tig-sync-test-clean PROPERTIES FIXTURES_SETUP tig-sync-work)
+    set_tests_properties(tig-sync-test PROPERTIES FIXTURES_REQUIRED tig-sync-work)
+  else()
+    message(STATUS "Skipping tig-sync-test: needs git")
   endif()
 endif()
