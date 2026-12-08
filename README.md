@@ -1,6 +1,6 @@
 # tig-lib
 
-Portable C library scaffold built on [libgit2](https://libgit2.org/).
+Portable C library that implements the core TiG specification, as described [here](https://github.com/TiG-DB/tig-docs). Built on [libgit2](https://libgit2.org/).
 
 ## Requirements
 
