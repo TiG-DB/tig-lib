@@ -97,7 +97,8 @@ TIG_API void        tig_shutdown(void);
 
 TIG_API tig_status  tig_repository_clone(const char* url, const char** path);
 
-/* with a device, the first commit adds .tig/allowed_signers and every commit is signed */
+/* With a device, the first commit adds .tig/allowed_signers and every commit is signed. The branch is main, which
+   TiG hosts take. */
 TIG_API tig_status  tig_repository_create(const char* path, const tig_device* device, tig_repository** out);
 TIG_API tig_status  tig_repository_open(const char* path, tig_repository** out);
 TIG_API void        tig_repository_close(tig_repository* repository);
@@ -115,6 +116,19 @@ TIG_API tig_status  tig_repository_commit(tig_repository* repository, const char
    say who owns it, so a client that records on someone's behalf should set this. Neither may contain '<', '>' or a
    line break. */
 TIG_API tig_status  tig_repository_set_author(tig_repository* repository, const char* name, const char* email);
+
+/* room for a full hexadecimal commit hash: 64 characters in a SHA-256 repository, and a NUL */
+#define TIG_OBJECT_ID_MAX 65
+
+/* The full hexadecimal hash of the current branch's latest commit, e.g. for a notary's signing request.
+   TIG_ERROR_NOT_FOUND if the branch has no commits yet. */
+TIG_API tig_status  tig_repository_head(tig_repository* repository, char* out, size_t out_size);
+
+/* Renames the current branch to name, e.g. "main" for a repository made before tig_repository_create chose it, which
+   a TiG host requires. Nothing is rewritten: the commits stay as they are. Succeeds without change if the branch
+   already has that name. TIG_ERROR_EXISTS if another branch has it. A branch already pushed somewhere keeps its old
+   name there, so do this before the first push. */
+TIG_API tig_status  tig_repository_set_branch(tig_repository* repository, const char* name);
 
 /* --- remotes ---
 
