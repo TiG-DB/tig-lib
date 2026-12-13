@@ -185,6 +185,21 @@ int main(void) {
     return 1;
   }
   output("git -C " LOCAL " symbolic-ref HEAD", branch, sizeof(branch));
+  /* new repositories are on main, which TiG hosts take */
+  CHECK(strcmp(branch, "refs/heads/main") == 0);
+  /* a repository from before then is renamed, keeping its commits; to the same name is no change */
+  output("git -C " LOCAL " rev-parse HEAD", head, sizeof(head));
+  CHECK(tig_repository_set_branch(repository, "master") == TIG_OK);
+  CHECK(strcmp(output("git -C " LOCAL " symbolic-ref HEAD", line, sizeof(line)), "refs/heads/master") == 0);
+  CHECK(strcmp(output("git -C " LOCAL " rev-parse HEAD", line, sizeof(line)), head) == 0);
+  CHECK(tig_repository_set_branch(repository, "main") == TIG_OK);
+  CHECK(tig_repository_set_branch(repository, "main") == TIG_OK);
+  CHECK(strcmp(output("git -C " LOCAL " symbolic-ref HEAD", line, sizeof(line)), "refs/heads/main") == 0);
+  CHECK(strcmp(output("git -C " LOCAL " rev-parse HEAD", line, sizeof(line)), head) == 0);
+  CHECK(tig_repository_set_branch(repository, "no..dots") == TIG_ERROR_INVALID_ARGUMENT);
+  CHECK(run("git -C " LOCAL " branch other") == 0);
+  CHECK(tig_repository_set_branch(repository, "other") == TIG_ERROR_EXISTS);
+  CHECK(run("git -C " LOCAL " branch -D other") == 0);
 
   /* the author is set, not taken from Git's configuration */
   CHECK(tig_repository_set_author(repository, "PC <db>", "pc@example.com") == TIG_ERROR_INVALID_ARGUMENT);
@@ -198,6 +213,9 @@ int main(void) {
   remote.user_agent = "tig-sync-test/1";
   CHECK(tig_push(repository, &remote) == TIG_OK);
   output("git -C " LOCAL " rev-parse HEAD", head, sizeof(head));
+  /* the hash of the latest commit, which a signing request names */
+  CHECK(tig_repository_head(repository, line, sizeof(line)) == TIG_OK && strcmp(line, head) == 0);
+  CHECK(tig_repository_head(repository, line, TIG_OBJECT_ID_MAX - 1) == TIG_ERROR_BUFFER_TOO_SMALL);
   snprintf(command, sizeof(command), "git --git-dir=" REMOTE " rev-parse %s", branch);
   CHECK(head[0] != '\0' && strcmp(output(command, line, sizeof(line)), head) == 0);
   CHECK(tig_push(repository, &remote) == TIG_OK);

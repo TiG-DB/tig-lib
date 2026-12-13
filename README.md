@@ -260,6 +260,18 @@ configuration:
 tig_repository_set_author(repository, "PC-db", "pcdb@localhost");
 ```
 
+New repositories are on `main`, which TiG hosts take. `tig_repository_set_branch`
+renames the current branch of an older one, changing no commits; do it before
+its first push. `tig_repository_head` gives the latest commit's full hash, e.g.
+for a notary's signing request.
+
+```c
+char head[TIG_OBJECT_ID_MAX];
+
+tig_repository_set_branch(repository, "main");
+tig_repository_head(repository, head, sizeof(head));
+```
+
 ### Notary signatures
 
 A notary returns a signature tag (`COMMITS.md`, "Signing Convention v1"). The
@@ -280,7 +292,9 @@ tig_signature_tag_store(repository, tag, tag_length, name, sizeof(name));
 the tag exactly as given, and returns `TIG_ERROR_EXISTS` rather than replace a
 tag of the same name: ask the notary again a second later.
 
-The TiG clock does not yet correct for the offset measured against TiG Notary.
+The TiG clock does not itself correct for the offset measured against TiG
+Notary: a caller that does passes a corrected clock in `tig_options`, as PC-db
+does.
 
 ### Remotes
 

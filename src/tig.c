@@ -776,7 +776,17 @@ tig_status tig_repository_create(const char *path, const tig_device *device, tig
     }
   }
 
-  if (git_repository_init(&repository->git, path, 0) != 0) {
+  git_repository_init_options init;
+
+  if (git_repository_init_options_init(&init, GIT_REPOSITORY_INIT_OPTIONS_VERSION) != 0) {
+    tig_clear_device(repository);
+    free(repository);
+    return tig__fail_git("tig_repository_create");
+  }
+  init.flags |= GIT_REPOSITORY_INIT_MKPATH;
+  /* an existing repository keeps its branch */
+  init.initial_head = "main";
+  if (git_repository_init_ext(&repository->git, path, &init) != 0) {
     result = tig__fail_git("tig_repository_create");
     tig_clear_device(repository);
     free(repository);
@@ -837,6 +847,71 @@ void tig_repository_close(tig_repository *repository) {
 
 static int tig_is_identity_part(const char *value) {
   return value != 0 && value[0] != '\0' && strpbrk(value, "<>\r\n") == 0;
+}
+
+tig_status tig_repository_head(tig_repository *repository, char *out, size_t out_size) {
+  static const char context[] = "tig_repository_head";
+  git_oid id;
+  int error;
+
+  if (out != 0 && out_size > 0) {
+    out[0] = '\0';
+  }
+  if (repository == 0 || out == 0) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, context, "repository and out are required");
+  }
+  if (out_size < TIG_OBJECT_ID_MAX) {
+    return tig__fail(TIG_ERROR_BUFFER_TOO_SMALL, context, "out needs TIG_OBJECT_ID_MAX bytes");
+  }
+  error = git_reference_name_to_id(&id, repository->git, "HEAD");
+  if (error == GIT_ENOTFOUND || error == GIT_EUNBORNBRANCH) {
+    return tig__fail(TIG_ERROR_NOT_FOUND, context, "the branch has no commits yet");
+  }
+  if (error != 0) {
+    return tig__fail_git(context);
+  }
+  git_oid_tostr(out, out_size, &id);
+  return TIG_OK;
+}
+
+tig_status tig_repository_set_branch(tig_repository *repository, const char *name) {
+  static const char context[] = "tig_repository_set_branch";
+  git_reference *head = 0;
+  git_reference *moved = 0;
+  char full[256];
+  int error;
+
+  if (repository == 0 || name == 0 || strlen(name) + strlen("refs/heads/") >= sizeof(full)) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, context, "a valid branch name is required");
+  }
+  snprintf(full, sizeof(full), "refs/heads/%s", name);
+  if (git_reference_is_valid_name(full) != 1) {
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, context, "a valid branch name is required");
+  }
+  error = git_repository_head(&head, repository->git);
+  if (error == GIT_EUNBORNBRANCH || error == GIT_ENOTFOUND) {
+    /* nothing committed yet: HEAD only names the branch to come */
+    return git_repository_set_head(repository->git, full) == 0 ? TIG_OK : tig__fail_git(context);
+  }
+  if (error != 0) {
+    return tig__fail_git(context);
+  }
+  if (!git_reference_is_branch(head)) {
+    git_reference_free(head);
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, context, "HEAD isn't on a branch");
+  }
+  if (strcmp(git_reference_name(head), full) == 0) {
+    git_reference_free(head);
+    return TIG_OK;
+  }
+  /* moves HEAD with it; never replaces another branch */
+  error = git_branch_move(&moved, head, name, 0);
+  git_reference_free(head);
+  git_reference_free(moved);
+  if (error == GIT_EEXISTS) {
+    return tig__fail(TIG_ERROR_EXISTS, context, "another branch already has that name");
+  }
+  return error == 0 ? TIG_OK : tig__fail_git(context);
 }
 
 tig_status tig_repository_set_author(tig_repository *repository, const char *name, const char *email) {
