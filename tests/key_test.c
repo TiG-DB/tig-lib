@@ -1,4 +1,4 @@
-/* Device keys, checked against what ssh-keygen made from the same key. Ed25519 signatures are deterministic, so
+/* Signing keys, checked against what ssh-keygen made from the same key. Ed25519 signatures are deterministic, so
    the signature must match to the byte on every platform. */
 #include "tig/tig.h"
 

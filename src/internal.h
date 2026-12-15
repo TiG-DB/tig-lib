@@ -41,7 +41,7 @@ void tig__sha256(const void *data, size_t length, unsigned char digest[32]);
 /* how far ahead of the TiG clock a reading or event may be */
 #define TIG_CLOCK_SKEW_MS 5000
 
-/* telemetry.c: whether a staged change follows the append-only rule */
+/* telemetry.c: whether a staged change is one TELEMETRY.md allows */
 tig_status tig__telemetry_check_change(git_repository *git, git_index *index,
                                        const git_diff_delta *delta);
 int        tig__is_valid_stream_name(const char *name);

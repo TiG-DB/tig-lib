@@ -1,4 +1,4 @@
-/* Device keys held by the library (COMMITS.md, "Device keys"): Ed25519, kept as an unencrypted OpenSSH private key
+/* Signing keys held by the library (COMMITS.md, "Signing keys"): Ed25519, kept as an unencrypted OpenSSH private key
    file (openssh-key-v1), signing SSH signatures (PROTOCOL.sshsig) as `ssh-keygen -Y sign` does. The arithmetic is
    Monocypher's. */
 #include "internal.h"
@@ -212,7 +212,7 @@ static tig_status tig_key_from_seed(unsigned char seed[32], tig_key **out) {
 
   if (key == 0) {
     crypto_wipe(seed, 32);
-    return tig__fail(TIG_ERROR_GIT, "device key", "out of memory");
+    return tig__fail(TIG_ERROR_GIT, "signing key", "out of memory");
   }
   crypto_ed25519_key_pair(key->secret, key->public_key, seed);
   tig_public_blob(key->public_key, blob);
@@ -269,20 +269,20 @@ static tig_status tig_key_read(const unsigned char *blob, size_t length, tig_key
   tig_status result;
 
   if (length < TIG_KEY_MAGIC_SIZE || memcmp(blob, TIG_KEY_MAGIC, TIG_KEY_MAGIC_SIZE) != 0) {
-    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "not an OpenSSH private key");
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "not an OpenSSH private key");
   }
   reader.data = blob;
   reader.length = length;
   reader.at = TIG_KEY_MAGIC_SIZE;
   if (!tig_string_is(&reader, "none") || !tig_string_is(&reader, "none")) {
-    return tig__fail(TIG_ERROR_REJECTED, "device key", "the key is encrypted with a passphrase");
+    return tig__fail(TIG_ERROR_REJECTED, "signing key", "the key is encrypted with a passphrase");
   }
   tig_get_string(&reader, &ignored); /* the KDF options */
   keys = tig_get_u32(&reader);
   tig_get_string(&reader, &ignored); /* the public key, repeated below */
   private_part = tig_get_string(&reader, &private_length);
   if (reader.failed || keys != 1) {
-    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "damaged, or more than one key");
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "damaged, or more than one key");
   }
 
   inner.data = private_part;
@@ -290,13 +290,13 @@ static tig_status tig_key_read(const unsigned char *blob, size_t length, tig_key
   first_check = tig_get_u32(&inner);
   second_check = tig_get_u32(&inner);
   if (!tig_string_is(&inner, TIG_KEY_TYPE)) {
-    return tig__fail(TIG_ERROR_REJECTED, "device key", "not an Ed25519 key");
+    return tig__fail(TIG_ERROR_REJECTED, "signing key", "not an Ed25519 key");
   }
   public_key = tig_get_string(&inner, &public_length);
   secret = tig_get_string(&inner, &secret_length);
   if (inner.failed || first_check != second_check || public_length != 32 || secret_length != 64 ||
       memcmp(secret + 32, public_key, 32) != 0) {
-    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "damaged");
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "damaged");
   }
 
   memcpy(seed, secret, sizeof(seed));
@@ -304,7 +304,7 @@ static tig_status tig_key_read(const unsigned char *blob, size_t length, tig_key
   if (result == TIG_OK && memcmp((*out)->public_key, public_key, 32) != 0) {
     tig_key_free(*out);
     *out = 0;
-    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "the public key doesn't match the private key");
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "the public key doesn't match the private key");
   }
   return result;
 }
@@ -340,15 +340,15 @@ tig_status tig_key_parse(const char *text, size_t length, tig_key **out) {
     end = tig_find(begin, length - (size_t)(begin - text), TIG_KEY_END);
   }
   if (end == 0) {
-    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "not an OpenSSH private key");
+    return tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "not an OpenSSH private key");
   }
 
   blob = (unsigned char *)malloc(TIG_KEY_BLOB_MAX);
   if (blob == 0) {
-    return tig__fail(TIG_ERROR_GIT, "device key", "out of memory");
+    return tig__fail(TIG_ERROR_GIT, "signing key", "out of memory");
   }
   if (tig_decode_base64(begin, (size_t)(end - begin), blob, TIG_KEY_BLOB_MAX, &blob_length) != 0) {
-    result = tig__fail(TIG_ERROR_INVALID_ARGUMENT, "device key", "damaged");
+    result = tig__fail(TIG_ERROR_INVALID_ARGUMENT, "signing key", "damaged");
   } else {
     result = tig_key_read(blob, blob_length, out);
   }

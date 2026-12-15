@@ -50,7 +50,7 @@ typedef struct tig_options {
 typedef struct tig_repository tig_repository;
 
 /* Writes an armored SSH signature ("-----BEGIN SSH SIGNATURE-----" ...) over content, made with the
-   device key in the "git" namespace, e.g. by `ssh-keygen -Y sign -n git`. signature is NUL-terminated. */
+   signing key in the "git" namespace, e.g. by `ssh-keygen -Y sign -n git`. signature is NUL-terminated. */
 typedef tig_status (*tig_sign_callback)(void* context, const char* content, size_t content_length,
                                         char* signature, size_t signature_size);
 
@@ -103,7 +103,7 @@ TIG_API tig_status  tig_repository_create(const char* path, const tig_device* de
 TIG_API tig_status  tig_repository_open(const char* path, tig_repository** out);
 TIG_API void        tig_repository_close(tig_repository* repository);
 
-/* Signs every later commit with the device's key. The key must be listed in .tig/allowed_signers;
+/* Signs every later commit with the signing key. The key must be listed in .tig/allowed_signers;
    a repository without that file (unsigned legacy history) gains it in a signed commit. */
 TIG_API tig_status  tig_repository_set_device(tig_repository* repository, const tig_device* device);
 
@@ -167,7 +167,7 @@ TIG_API tig_status  tig_push(tig_repository* repository, const tig_remote_option
    remote without the branch fetches only the tags. TIG_ERROR_INVALID_ARGUMENT without a valid name. */
 TIG_API tig_status  tig_fetch(tig_repository* repository, const tig_remote_options* options);
 
-/* --- device keys (COMMITS.md, "Device keys") ---
+/* --- signing keys (COMMITS.md, "Signing keys") ---
 
    An Ed25519 key that the library holds and signs with, in place of a sign callback of the caller's own. It is kept
    as an unencrypted OpenSSH private key file, which ssh-keygen reads too: protecting that text where it is stored is

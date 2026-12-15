@@ -185,7 +185,7 @@ int main(void) {
   CHECK(append1(repository, "cpu.temp", fake_now + 2000, "46.0") == TIG_OK);
   CHECK(tig_repository_commit(repository, 0) == TIG_OK);
 
-  /* the append-only rule */
+  /* live chunks are append-only */
   original = read_file(REPO "/telemetry/cpu.temp/2026/2026-10-23.csv");
   write_file(REPO "/telemetry/cpu.temp/2026/2026-10-23.csv",
              "time,value\n2026-10-23T10:15:00Z,40.5\n2026-10-23T10:16:00.250Z,48.0\n2026-10-23T10:25:00Z,\n");

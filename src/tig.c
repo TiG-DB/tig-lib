@@ -430,7 +430,7 @@ static int tig_has_line(const char *content, size_t size, const char *line) {
   return 0;
 }
 
-/* writes a commit signed with the device key, then moves HEAD's branch to it */
+/* writes a commit signed with the signing key, then moves HEAD's branch to it */
 static tig_status tig_create_signed_commit(tig_repository *repository, git_oid *commit_id,
                                            const git_signature *signature, const char *message,
                                            const git_tree *tree, const git_commit *parent) {
@@ -645,7 +645,7 @@ tig_status tig_repository_set_device(tig_repository *repository, const tig_devic
     git_blob_free(allowed_signers);
     if (!listed) {
       return tig__fail(TIG_ERROR_REJECTED, "tig_repository_set_device",
-                       "the device key is not in " TIG_ALLOWED_SIGNERS);
+                       "the signing key is not in " TIG_ALLOWED_SIGNERS);
     }
     return tig_store_device(repository, device, "tig_repository_set_device");
   }

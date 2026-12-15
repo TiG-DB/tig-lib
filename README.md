@@ -95,7 +95,7 @@ Set `options.repository_storage_base_path` to the directory that
 `tig_get_last_error` describes what went wrong.
 
 The public API intentionally stays small for now: version helpers, lifecycle
-helpers, repository create/open/clone/close/commit wrappers, device keys and commit
+helpers, repository create/open/clone/close/commit wrappers, signing keys and commit
 signing, the TiG clock, telemetry, and state and events. libgit2, libyaml and Monocypher
 stay internal implementation details.
 
@@ -196,7 +196,7 @@ commit. `tig_repository_commit` with no message calls an evidence-only commit
 
 ### Signed commits
 
-`COMMITS.md` requires every commit to be signed with the device's key. The
+`COMMITS.md` requires every commit to be signed with the signing key. The
 library can hold the key and sign itself:
 
 ```c

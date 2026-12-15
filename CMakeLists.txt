@@ -107,7 +107,7 @@ set_source_files_properties(
       "YAML_VERSION_MAJOR=0;YAML_VERSION_MINOR=2;YAML_VERSION_PATCH=5;YAML_VERSION_STRING=\"0.2.5\";_POSIX_C_SOURCE=200809L"
 )
 
-# Monocypher does the Ed25519 arithmetic for device keys. Like libyaml, its sources are compiled into libtig.
+# Monocypher does the Ed25519 arithmetic for signing keys. Like libyaml, its sources are compiled into libtig.
 set(TIG_MONOCYPHER_SOURCE_DIR "" CACHE PATH "Optional path to a Monocypher 4.0.3 source tree; downloaded when empty")
 if(TIG_MONOCYPHER_SOURCE_DIR)
   set(_tig_monocypher_dir "${TIG_MONOCYPHER_SOURCE_DIR}")

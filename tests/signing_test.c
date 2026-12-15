@@ -1,4 +1,4 @@
-/* Signs commits with a device key, through ssh-keygen and in-process, and checks them with git verify-commit.
+/* Signs commits with a signing key, through ssh-keygen and in-process, and checks them with git verify-commit.
    Needs a POSIX shell, ssh-keygen and git on PATH; run from an empty working directory. */
 #include "tig/tig.h"
 
